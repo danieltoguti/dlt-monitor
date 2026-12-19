@@ -1,6 +1,6 @@
-# sigamac-monitor
+# dlt-monitor
 
-Verifica de fora se os sistemas estão no ar e avisa pelo Telegram. Roda a cada 5 minutos no GitHub Actions.
+Monitor externo de todos os sistemas do Daniel (SIGAMAC e, depois, os outros). Verifica de fora se estão no ar e avisa pelo Telegram. Roda a cada 5 minutos no GitHub Actions.
 
 - `sites.txt`: um sistema por linha (`nome|endereço|texto esperado`). Para incluir outro, acrescente uma linha.
 - `checar.sh`: faz a verificação e manda os avisos (🔴 caiu, 🟢 voltou, lembrete de hora em hora enquanto estiver fora).
