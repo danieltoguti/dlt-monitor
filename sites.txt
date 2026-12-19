@@ -1,0 +1,2 @@
+# nome | endereço | texto que precisa aparecer na resposta (vazio = basta responder 200)
+SIGAMAC|https://sigamac.187-77-227-233.sslip.io/health|app ok, banco ok

@@ -1,0 +1,8 @@
+# sigamac-monitor
+
+Verifica de fora se os sistemas estão no ar e avisa pelo Telegram. Roda a cada 5 minutos no GitHub Actions.
+
+- `sites.txt`: um sistema por linha (`nome|endereço|texto esperado`). Para incluir outro, acrescente uma linha.
+- `checar.sh`: faz a verificação e manda os avisos (🔴 caiu, 🟢 voltou, lembrete de hora em hora enquanto estiver fora).
+- Segredos (não ficam no código): `TELEGRAM_TOKEN` e `TELEGRAM_CHAT`, em Settings → Secrets and variables → Actions.
+- O GitHub pode atrasar a execução em alguns minutos: é aviso de queda, não relógio de precisão.

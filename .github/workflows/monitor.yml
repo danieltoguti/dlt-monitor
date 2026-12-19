@@ -1,0 +1,31 @@
+name: Monitor
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      extra:
+        description: "Linha extra para teste: TESTE|https://endereço|texto (não grava estado)"
+        required: false
+permissions:
+  contents: write
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+jobs:
+  checar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checar os sistemas
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
+          EXTRA: ${{ github.event.inputs.extra }}
+        run: ./checar.sh
+      - name: Guardar o estado
+        run: |
+          git config user.name "monitor"; git config user.email "monitor@users.noreply.github.com"
+          git add estado
+          git diff --cached --quiet || { git commit -qm "estado $(date -u +%FT%TZ)"; git pull -q --rebase; git push -q; }
