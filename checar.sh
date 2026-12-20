@@ -2,10 +2,12 @@
 # Verifica cada linha de sites.txt e avisa no Telegram quando um sistema cai, volta, ou continua fora (lembrete a cada hora).
 # Para não dar alarme falso (soluço de rede do GitHub), a QUEDA só é avisada depois de FALHAS_PARA_AVISAR rodadas seguidas
 # falhando (padrão 3). Uma rodada que acerta zera a contagem sem avisar nada. Avisos da mesma rodada vão numa mensagem só.
-# Estado em estado/<nome>.txt (up|down), .falhas (seguidas) e .lembrete (hora do último lembrete). Segredos: TELEGRAM_TOKEN, TELEGRAM_CHAT.
+# As falhas só contam como "seguidas" se a verificação anterior foi há no máximo JANELA_FALHAS segundos (padrão 1200 = 20 min):
+# rodadas muito espaçadas (notebook desligado, GitHub atrasado) não somam falhas antigas.
+# Estado em estado/<nome>.txt (up|down), .falhas (seguidas), .quando (hora da última verificação) e .lembrete. Segredos: TELEGRAM_TOKEN, TELEGRAM_CHAT.
 set -uo pipefail
 cd "$(dirname "$0")"
-ESTADO="${ESTADO:-estado}"; SITES="${SITES:-sites.txt}"; LIMITE="${FALHAS_PARA_AVISAR:-3}"
+ESTADO="${ESTADO:-estado}"; SITES="${SITES:-sites.txt}"; LIMITE="${FALHAS_PARA_AVISAR:-3}"; JANELA="${JANELA_FALHAS:-1200}"
 mkdir -p "$ESTADO"
 avisar() {
   [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT:-}" ] || { echo "sem token/chat: $1"; return; }
@@ -28,9 +30,12 @@ LINHAS="$(grep -vE '^\s*(#|$)' "$SITES")"; [ -n "${EXTRA:-}" ] && LINHAS="$LINHA
 CAIU=""; LEMBRETE=""; VOLTOU=""; LIGADO=""
 while IFS='|' read -r nome url esperado; do
   [ -n "$nome" ] || continue
-  arq="$ESTADO/${nome}.txt"; farq="$ESTADO/${nome}.falhas"; larq="$ESTADO/${nome}.lembrete"
-  [ "$nome" = TESTE ] && { arq=/dev/null; farq=/dev/null; larq=/dev/null; }
-  antes="$(cat "$arq" 2>/dev/null || echo novo)"; falhas="$(cat "$farq" 2>/dev/null || echo 0)"; ultimo="$(cat "$larq" 2>/dev/null || echo 0)"
+  arq="$ESTADO/${nome}.txt"; farq="$ESTADO/${nome}.falhas"; larq="$ESTADO/${nome}.lembrete"; qarq="$ESTADO/${nome}.quando"
+  [ "$nome" = TESTE ] && { arq=/dev/null; farq=/dev/null; larq=/dev/null; qarq=/dev/null; }
+  antes="$(cat "$arq" 2>/dev/null || echo novo)"; falhas="$(cat "$farq" 2>/dev/null || echo 0)"; ultimo="$(cat "$larq" 2>/dev/null || echo 0)"; quando="$(cat "$qarq" 2>/dev/null || echo 0)"
+  if [ "$falhas" -gt 0 ] && [ "$antes" != down ] && [ $((AGORA-quando)) -gt "$JANELA" ]; then
+    echo "$nome: $falhas falha(s) antiga(s) (há mais de $((JANELA/60)) min) descartada(s)"; falhas=0
+  fi
   MOTIVO=""
   if verificar "$url" "$esperado"; then
     [ "$falhas" -gt 0 ] && [ "$antes" != down ] && echo "$nome: soluço ($falhas falha(s) seguida(s) e voltou), sem aviso"
@@ -49,7 +54,7 @@ while IFS='|' read -r nome url esperado; do
     fi
   fi
   echo "$nome: $agora (antes: $antes, falhas seguidas: $falhas${MOTIVO:+, último erro: $MOTIVO})"
-  [ "$arq" = /dev/null ] || { echo "$agora" > "$arq"; echo "$falhas" > "$farq"; echo "$ultimo" > "$larq"; }
+  [ "$arq" = /dev/null ] || { echo "$agora" > "$arq"; echo "$falhas" > "$farq"; echo "$ultimo" > "$larq"; echo "$AGORA" > "$qarq"; }
 done <<<"$LINHAS"
 [ -n "$CAIU" ]     && avisar "🔴 Fora do ar ($HORA), $LIMITE verificações seguidas falharam:$CAIU"
 [ -n "$LEMBRETE" ] && avisar "🔴 Continua fora do ar ($HORA):$LEMBRETE"
