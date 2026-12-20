@@ -11,9 +11,9 @@ avisar() {
 verificar() { # $1 url  $2 texto esperado -> 0 = ok
   local i corpo cod
   for i in 1 2 3; do
-    corpo="$(curl -s -m 20 -w '\n%{http_code}' "$1" 2>/dev/null)"; cod="${corpo##*$'\n'}"; corpo="${corpo%$'\n'*}"
+    corpo="$(curl -s -m 8 --connect-timeout 5 -w '\n%{http_code}' "$1" 2>/dev/null)"; cod="${corpo##*$'\n'}"; corpo="${corpo%$'\n'*}"
     if [ "$cod" = 200 ] && { [ -z "$2" ] || grep -qF -- "$2" <<<"$corpo"; }; then return 0; fi
-    sleep 10
+    sleep 3
   done
   return 1
 }
