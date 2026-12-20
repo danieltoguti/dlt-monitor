@@ -1,36 +1,60 @@
 #!/usr/bin/env bash
 # Verifica cada linha de sites.txt e avisa no Telegram quando um sistema cai, volta, ou continua fora (lembrete a cada hora).
-# O estado anterior fica em estado/<nome>.txt (up|down). Token e chat vêm dos segredos do GitHub (TELEGRAM_TOKEN, TELEGRAM_CHAT).
+# Para não dar alarme falso (soluço de rede do GitHub), a QUEDA só é avisada depois de FALHAS_PARA_AVISAR rodadas seguidas
+# falhando (padrão 3). Uma rodada que acerta zera a contagem sem avisar nada. Avisos da mesma rodada vão numa mensagem só.
+# Estado em estado/<nome>.txt (up|down), .falhas (seguidas) e .lembrete (hora do último lembrete). Segredos: TELEGRAM_TOKEN, TELEGRAM_CHAT.
 set -uo pipefail
-cd "$(dirname "$0")"; mkdir -p estado
+cd "$(dirname "$0")"
+ESTADO="${ESTADO:-estado}"; SITES="${SITES:-sites.txt}"; LIMITE="${FALHAS_PARA_AVISAR:-3}"
+mkdir -p "$ESTADO"
 avisar() {
   [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT:-}" ] || { echo "sem token/chat: $1"; return; }
   curl -fsS -m 20 "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
     --data-urlencode "chat_id=${TELEGRAM_CHAT}" --data-urlencode "text=$1" >/dev/null 2>&1 || echo "falha ao avisar no Telegram"
 }
-verificar() { # $1 url  $2 texto esperado -> 0 = ok
-  local i corpo cod
+MOTIVO=""
+verificar() { # $1 url  $2 texto esperado -> 0 = ok; MOTIVO fica com o código do curl (28 = tempo esgotado, 7 = recusou, 35/60 = TLS)
+  local i corpo cod rc
   for i in 1 2 3; do
-    corpo="$(curl -s -m 8 --connect-timeout 5 -w '\n%{http_code}' "$1" 2>/dev/null)"; cod="${corpo##*$'\n'}"; corpo="${corpo%$'\n'*}"
-    if [ "$cod" = 200 ] && { [ -z "$2" ] || grep -qF -- "$2" <<<"$corpo"; }; then return 0; fi
-    sleep 3
+    corpo="$(curl -s -m 8 --connect-timeout 5 -w '\n%{http_code}' "$1" 2>/dev/null)"; rc=$?; cod="${corpo##*$'\n'}"; corpo="${corpo%$'\n'*}"
+    if [ "$rc" = 0 ] && [ "$cod" = 200 ] && { [ -z "$2" ] || grep -qF -- "$2" <<<"$corpo"; }; then return 0; fi
+    MOTIVO="curl=$rc http=$cod"; sleep 4
   done
   return 1
 }
-HORA="$(TZ=America/Sao_Paulo date '+%d/%m %H:%M')"; MIN="$(TZ=America/Sao_Paulo date +%M)"
-LINHAS="$(grep -vE '^\s*(#|$)' sites.txt)"; [ -n "${EXTRA:-}" ] && LINHAS="$LINHAS"$'\n'"$EXTRA"
+AGORA="$(date +%s)"
+HORA="$(TZ=America/Sao_Paulo date '+%d/%m %H:%M')"
+LINHAS="$(grep -vE '^\s*(#|$)' "$SITES")"; [ -n "${EXTRA:-}" ] && LINHAS="$LINHAS"$'\n'"$EXTRA"
+CAIU=""; LEMBRETE=""; VOLTOU=""; LIGADO=""
 while IFS='|' read -r nome url esperado; do
   [ -n "$nome" ] || continue
-  arq="estado/${nome}.txt"; [ "$nome" = TESTE ] && arq=/dev/null
-  antes="$(cat "$arq" 2>/dev/null || echo novo)"
-  if verificar "$url" "$esperado"; then agora=up; else agora=down; fi
-  echo "$nome: $agora (antes: $antes)"
-  if [ "$agora" = down ]; then
-    if [ "$antes" != down ] || [ "$MIN" -lt 5 ]; then avisar "🔴 $nome fora do ar ($HORA). Endereço: $url"; fi
-  elif [ "$antes" = down ]; then avisar "🟢 $nome voltou ($HORA)."
-  elif [ "$antes" = novo ]; then avisar "✅ Monitor ligado: $nome está no ar ($HORA)."
+  arq="$ESTADO/${nome}.txt"; farq="$ESTADO/${nome}.falhas"; larq="$ESTADO/${nome}.lembrete"
+  [ "$nome" = TESTE ] && { arq=/dev/null; farq=/dev/null; larq=/dev/null; }
+  antes="$(cat "$arq" 2>/dev/null || echo novo)"; falhas="$(cat "$farq" 2>/dev/null || echo 0)"; ultimo="$(cat "$larq" 2>/dev/null || echo 0)"
+  MOTIVO=""
+  if verificar "$url" "$esperado"; then
+    [ "$falhas" -gt 0 ] && [ "$antes" != down ] && echo "$nome: soluço ($falhas falha(s) seguida(s) e voltou), sem aviso"
+    if [ "$antes" = down ]; then VOLTOU="$VOLTOU"$'\n'"• $nome"
+    elif [ "$antes" = novo ]; then LIGADO="$LIGADO"$'\n'"• $nome"; fi
+    agora=up; falhas=0; ultimo=0
+  else
+    falhas=$((falhas+1))
+    if [ "$antes" = down ]; then
+      agora=down
+      if [ $((AGORA-ultimo)) -ge 3500 ]; then LEMBRETE="$LEMBRETE"$'\n'"• $nome ($url)"; ultimo="$AGORA"; fi
+    elif [ "$falhas" -ge "$LIMITE" ]; then
+      agora=down; CAIU="$CAIU"$'\n'"• $nome ($url)"; ultimo="$AGORA"
+    else
+      agora=up; echo "$nome: falhou $falhas de $LIMITE, ainda sem aviso"
+    fi
   fi
-  [ "$arq" = /dev/null ] || echo "$agora" > "$arq"
+  echo "$nome: $agora (antes: $antes, falhas seguidas: $falhas${MOTIVO:+, último erro: $MOTIVO})"
+  [ "$arq" = /dev/null ] || { echo "$agora" > "$arq"; echo "$falhas" > "$farq"; echo "$ultimo" > "$larq"; }
 done <<<"$LINHAS"
+[ -n "$CAIU" ]     && avisar "🔴 Fora do ar ($HORA), $LIMITE verificações seguidas falharam:$CAIU"
+[ -n "$LEMBRETE" ] && avisar "🔴 Continua fora do ar ($HORA):$LEMBRETE"
+[ -n "$VOLTOU" ]   && avisar "🟢 Voltou ($HORA):$VOLTOU"
+[ -n "$LIGADO" ]   && avisar "✅ Monitor ligado, no ar ($HORA):$LIGADO"
 # Atividade mínima: uma vez por semana o estado registra a semana, para o GitHub não desligar a tarefa agendada por inatividade.
-SEM="$(date +%G-%V)"; [ "$(cat estado/semana.txt 2>/dev/null)" = "$SEM" ] || echo "$SEM" > estado/semana.txt
+SEM="$(date +%G-%V)"; [ "$(cat "$ESTADO/semana.txt" 2>/dev/null)" = "$SEM" ] || echo "$SEM" > "$ESTADO/semana.txt"
+exit 0
