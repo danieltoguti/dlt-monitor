@@ -1,3 +1,4 @@
 # nome | endereço | texto que precisa aparecer na resposta (vazio = basta responder 200)
 SIGAMAC|https://sigamac.187-77-227-233.sslip.io/health|app ok, banco ok
 SIGAMAC (domínio)|https://sigamac.com.br/health|app ok, banco ok
+Integra (ensaio na VPS)|https://integra.sigamac.com.br/health|"status":"ok"
