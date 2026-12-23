@@ -24,6 +24,23 @@ verificar() { # $1 url  $2 texto esperado -> 0 = ok; MOTIVO fica com o código d
   done
   return 1
 }
+# Segunda opinião: parte dos runners do GitHub não consegue chegar ao servidor mesmo com ele no ar (alarme falso de 22/12).
+# Antes de avisar queda ou lembrete por falha de conexão, pergunta ao check-host.net (outras redes). 0 = algum ponto de fora
+# recebeu 200. Se o serviço não responder, vale o que o runner viu (avisa). Resposta com erro ou texto errado não passa por aqui.
+EXTERNA="${CHECAGEM_EXTERNA:-https://check-host.net}"
+alcancavel_de_fora() { # $1 url
+  case "$MOTIVO" in "curl=0 "*) return 1;; esac
+  local pedido id res n
+  pedido="$(curl -fsS -m 15 -G -H 'Accept: application/json' --data-urlencode "host=$1" --data 'max_nodes=3' "$EXTERNA/check-http" 2>/dev/null)"
+  id="$(sed -nE 's/.*"request_id":"([A-Za-z0-9]+)".*/\1/p' <<<"$pedido")"
+  [ -n "$id" ] || { echo "checagem externa indisponível"; return 1; }
+  for n in 1 2 3 4; do
+    sleep 5
+    res="$(curl -fsS -m 10 -H 'Accept: application/json' "$EXTERNA/check-result/$id" 2>/dev/null)"
+    grep -qE '\[\[1,[0-9.]+,"[^"]*","200"' <<<"$res" && return 0
+  done
+  return 1
+}
 AGORA="$(date +%s)"
 HORA="$(TZ=America/Sao_Paulo date '+%d/%m %H:%M')"
 LINHAS="$(grep -vE '^\s*(#|$)' "$SITES")"; [ -n "${EXTRA:-}" ] && LINHAS="$LINHAS"$'\n'"$EXTRA"
@@ -46,7 +63,9 @@ while IFS='|' read -r nome url esperado; do
     falhas=$((falhas+1))
     if [ "$antes" = down ]; then
       agora=down
-      if [ $((AGORA-ultimo)) -ge 3500 ]; then LEMBRETE="$LEMBRETE"$'\n'"• $nome ($url)"; ultimo="$AGORA"; fi
+      if [ $((AGORA-ultimo)) -ge 3500 ] && ! alcancavel_de_fora "$url"; then LEMBRETE="$LEMBRETE"$'\n'"• $nome ($url)"; ultimo="$AGORA"; fi
+    elif [ "$falhas" -ge "$LIMITE" ] && alcancavel_de_fora "$url"; then
+      agora=up; echo "$nome: falhou $falhas vezes daqui, mas responde de fora; sem aviso"
     elif [ "$falhas" -ge "$LIMITE" ]; then
       agora=down; CAIU="$CAIU"$'\n'"• $nome ($url)"; ultimo="$AGORA"
     else
